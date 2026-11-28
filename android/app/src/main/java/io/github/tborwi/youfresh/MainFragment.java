@@ -185,7 +185,8 @@ public class MainFragment extends BrowseSupportFragment {
         }
 
         // History and Watch Later, synced from YouTube by the server
-        VideoCardPresenter historyCards = new VideoCardPresenter(toggle, true, false);
+        // History long-press: subscribe to the video's channel (or mark watched/unwatched)
+        VideoCardPresenter historyCards = new VideoCardPresenter(v -> historyMenu(v, toggle), true, false);
         VideoCardPresenter laterCards = new VideoCardPresenter(toggle, true);
         for (int i = 0; i < lists.length(); i++) {
             JSONObject l = lists.optJSONObject(i);
@@ -222,6 +223,44 @@ public class MainFragment extends BrowseSupportFragment {
                 break;
             }
         }
+    }
+
+    private void historyMenu(Video v, VideoCardPresenter.OnLongPress toggle) {
+        String who = v.channel == null || v.channel.isEmpty() ? "this channel" : v.channel;
+        String[] opts = {"Subscribe to " + who, v.watched ? "Mark unwatched" : "Mark watched"};
+        new android.app.AlertDialog.Builder(requireContext(), android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(v.title)
+                .setItems(opts, (d, which) -> {
+                    if (which == 0) subscribe(v);
+                    else toggle.onLongPress(v);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Adds the video's channel to YouFresh so its future videos get their own row. */
+    private void subscribe(Video v) {
+        android.content.Context app = requireContext().getApplicationContext();
+        Toast.makeText(app, "Subscribing…", Toast.LENGTH_SHORT).show();
+        String id = v.id;
+        io.execute(() -> {
+            String msg;
+            try {
+                JSONObject r = new JSONObject(Api.post("/api/subscribe/" + id, "{}"));
+                String name = r.optString("title", "the channel");
+                if (r.optBoolean("already")) msg = "Already subscribed to " + name;
+                else {
+                    msg = (r.optBoolean("resumed") ? "Resumed " : "Subscribed to ") + name
+                            + ". Its row appears after the next refresh (about a minute).";
+                    main.postDelayed(() -> { if (isAdded()) load(); }, 60000);
+                }
+            } catch (Exception e) {
+                String err = e.getMessage() == null ? "" : e.getMessage();
+                msg = err.contains("Couldn't") ? "Couldn't subscribe: channel not found" : "Couldn't subscribe: server unreachable";
+            }
+            String m = msg;
+            main.post(() -> Toast.makeText(app, m, Toast.LENGTH_LONG).show());
+        });
     }
 
     /** Update the card right away, then tell the server so other TVs see it too. */

@@ -11,6 +11,7 @@ HTTP (default port 8099):
   /feed.json        channels sorted by latest upload, newest videos first (used by the TV app)
   /api/channels     list/add/edit/remove channels
   /api/status       takeout imports, watch-history and subscriptions sync status
+  /api/subscribe/<videoId>  POST: add that video's channel (History long-press on the TV)
   /api/subscriptions  nightly YouTube subscriptions sync state (?sync=1 runs it now)
   /refresh          re-pull all feeds now (?wait=1 to block until done)
   /health
@@ -111,9 +112,14 @@ def enriched_feed():
     if feed is None:
         return None
     out = dict(feed)
+    # Serve only channels that are in the roster and enabled right now. The cached feed is rebuilt
+    # by a background refresh, so without this a removed or paused channel kept showing on the TVs
+    # until the next refresh finished (or longer, when a refresh was already running).
+    live = {c["channelId"] for c in load_roster()}
     out["channels"] = [{**c, "videos": [{**v, "duration": durations.get(v["id"], 0),
                                          "watched": v["id"] in watched} for v in c["videos"]]}
-                       for c in feed["channels"]]
+                       for c in feed["channels"] if c["channelId"] in live]
+    out["channelCount"] = len(live)
     out["lists"] = account_lists(feed)
     return out
 
@@ -521,6 +527,41 @@ def roster_delete(cid):
     return 200, {"ok": True}
 
 
+def channel_of_video(vid):
+    """(channelId, channel name) of a video, read from its watch page."""
+    req = urllib.request.Request("https://www.youtube.com/watch?v=" + vid,
+                                 headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en-US"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        page = r.read().decode("utf-8", "replace")
+    m = _re.search(r'"channelId":"(UC[0-9A-Za-z_-]{22})"', page)
+    a = _re.search(r'"author":"((?:[^"\\]|\\.)*)"', page)
+    name = json.loads('"' + a.group(1) + '"') if a else ""
+    return (m.group(1) if m else None), name
+
+
+def subscribe_video(vid):
+    """Add the channel of a video (e.g. from the History row) so its future videos show up."""
+    if not _re.fullmatch(r"[0-9A-Za-z_-]{11}", vid or ""):
+        return 400, {"error": "bad video id"}
+    try:
+        cid, name = channel_of_video(vid)
+    except Exception as e:
+        return 502, {"error": "Couldn't look up the channel: " + str(e)[:100]}
+    if not cid:
+        return 404, {"error": "Couldn't find the channel for this video."}
+    name = name or vchannels.get(vid) or cid
+    for c in read_all():
+        if c.get("channelId") == cid:
+            if c.get("enabled", True) is False:
+                roster_update(cid, {"enabled": True})
+                return 200, {"ok": True, "channelId": cid, "title": c.get("title") or name, "resumed": True}
+            return 200, {"ok": True, "channelId": cid, "title": c.get("title") or name, "already": True}
+    code, r = roster_add({"channelId": cid, "title": name})
+    if code == 409:
+        return 200, {"ok": True, "channelId": cid, "title": name, "already": True}
+    return code, {**r, "channelId": cid, "title": name} if code == 200 else r
+
+
 def roster_import(text):
     import csv, io
     found = []
@@ -533,6 +574,7 @@ def roster_import(text):
     with ROSTER_LOCK:
         items = read_all()
         have = {c.get("channelId") for c in items}
+        have |= set(subs_state.get("excluded", {}))  # removed in YouFresh: a re-import doesn't bring it back
         added = 0
         for cid, title in found:
             if cid not in have:
@@ -783,6 +825,8 @@ class H(BaseHTTPRequestHandler):
             body = json.loads(self._body() or "{}")
             if p == "/api/channels":
                 return self._json(*roster_add(body))
+            if p.startswith("/api/subscribe/"):
+                return self._json(*subscribe_video(p.split("/")[3]))
             if p.startswith("/api/watched/"):
                 return self._json(*set_watched(p.split("/")[3], bool(body.get("watched", True))))
             if p.startswith("/api/channels/") and p.endswith("/delete"):
