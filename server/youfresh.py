@@ -845,6 +845,12 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         p = self.path.split("?")[0]
+        if p in ("/tv", "/tv/", "/tv.html"):  # TV page for a browser on a TV (tbor-linux tile, 2026-12-15)
+            try:
+                with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tv.html"), "rb") as f:
+                    return self._send(200, f.read(), "text/html")
+            except FileNotFoundError:
+                return self._send(404, "tv.html missing", "text/plain")
         if p in ("/", "/index.html"):
             try:
                 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "channels.html"), "rb") as f:

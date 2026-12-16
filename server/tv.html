@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YouFresh</title>
+<style>
+  /* YouFresh TV page (/tv): the Android TV app's rows for a browser on a TV (tbor-linux ES-DE tile, 2026-12-15).
+     Keys: arrows move, Enter plays, Escape/Backspace closes the player. A gamepad works through pad-mouse (tv-web). */
+  :root { color-scheme: dark; --bg: #0d0f12; --card: #1a1d22; --fg: #e8eaed; --dim: #9aa0a6; --accent: #ff4e45; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.35 system-ui, sans-serif; overflow: hidden; }
+  header { display: flex; align-items: baseline; gap: 16px; padding: 22px 48px 6px; }
+  header h1 { margin: 0; font-size: 28px; font-weight: 650; }
+  header h1 b { color: var(--accent); }
+  header span { color: var(--dim); }
+  #rows { height: calc(100vh - 70px); overflow: hidden; padding: 0 0 40vh; }
+  .row { padding: 10px 0 4px; }
+  .row h2 { margin: 0 48px 8px; font-size: 19px; font-weight: 600; color: var(--dim); white-space: nowrap; }
+  .row.cur h2 { color: var(--fg); }
+  .strip { display: flex; gap: 18px; padding: 6px 48px 10px; overflow: hidden; scroll-behavior: smooth; }
+  .card { flex: 0 0 300px; border-radius: 10px; background: var(--card); outline: 3px solid transparent;
+          transition: transform .12s, outline-color .12s; position: relative; }
+  .card img { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 10px 10px 0 0; display: block; background: #222; }
+  .card .t { padding: 8px 10px 2px; height: 3.2em; overflow: hidden; font-size: 15px; }
+  .card .m { padding: 2px 10px 9px; color: var(--dim); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card.watched img { opacity: .45; }
+  .card.watched::after { content: "watched"; position: absolute; top: 8px; right: 8px; background: #000a; padding: 2px 8px;
+                         border-radius: 6px; font-size: 12px; color: var(--dim); }
+  .card.sel { outline-color: #fff; transform: scale(1.06); z-index: 1; }
+  #player { position: fixed; inset: 0; background: #000; display: none; z-index: 10; }
+  #player iframe { width: 100%; height: 100%; border: 0; }
+  #player .msg { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; text-align: center;
+                 font-size: 26px; color: var(--fg); padding: 10%; }
+  #empty { padding: 48px; color: var(--dim); font-size: 22px; }
+</style>
+</head>
+<body>
+<header><h1>You<b>Fresh</b></h1><span id="sub">loading…</span></header>
+<div id="rows"></div>
+<div id="player"><div id="yt"></div><div class="msg" id="pmsg"></div></div>
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+const NEW_WINDOW_MS = 48 * 3600 * 1000;
+let rows = [];            // [{title, videos:[{id,title,channel,published,thumb,watched}]}]
+let r = 0, c = [];        // current row, column per row
+let ytPlayer = null, playing = null, reloadAt = 0;
+
+function age(iso) {
+  if (!iso) return "";
+  const m = (Date.now() - Date.parse(iso)) / 60000;
+  if (m < 60) return Math.max(1, Math.round(m)) + " min ago";
+  if (m < 1440) return Math.round(m / 60) + " h ago";
+  const d = Math.round(m / 1440); return d === 1 ? "yesterday" : d + " days ago";
+}
+const esc = s => String(s || "").replace(/[&<>"]/g, ch => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[ch]));
+
+async function load() {
+  const feed = await (await fetch("/feed.json", {cache: "no-store"})).json();
+  const keep = rows.length ? [r, c.slice()] : null;
+  const fresh = [], chanRows = [];
+  for (const ch of feed.channels || []) {
+    const vids = (ch.videos || []).map(v => ({...v, channel: ch.title}));
+    if (!vids.length) continue;
+    vids.forEach(v => { if (!v.watched && Date.now() - Date.parse(v.published) < NEW_WINDOW_MS) fresh.push(v); });
+    chanRows.push({title: ch.title + "  ·  " + age(ch.latest || vids[0].published), videos: vids});
+  }
+  fresh.sort((a, b) => (b.published || "").localeCompare(a.published || ""));
+  rows = [];
+  if (fresh.length) rows.push({title: `Newest Videos  ·  last 48 hours  ·  ${fresh.length} unwatched`, videos: fresh});
+  for (const l of feed.lists || []) if ((l.videos || []).length) rows.push({title: l.title, videos: l.videos});
+  rows.push(...chanRows);
+  document.getElementById("sub").textContent =
+    `${feed.channelCount || 0} channels · updated ${age(feed.updated)}`;
+  c = rows.map((_, i) => keep && keep[1][i] != null ? Math.min(keep[1][i], rows[i].videos.length - 1) : 0);
+  r = keep ? Math.min(keep[0], rows.length - 1) : 0;
+  render();
+}
+
+function render() {
+  const box = document.getElementById("rows");
+  if (!rows.length) { box.innerHTML = '<div id="empty">No videos yet. Add channels at channels.tbor.ing.</div>'; return; }
+  box.innerHTML = rows.map((row, i) => `<section class="row" data-r="${i}"><h2>${esc(row.title)}</h2><div class="strip">` +
+    row.videos.map(v => `<div class="card${v.watched ? " watched" : ""}"><img loading="lazy" src="${esc(v.thumb)}"
+      onerror="this.onerror=null;this.src='${esc(v.thumbFallback || "")}'"><div class="t">${esc(v.title)}</div>
+      <div class="m">${esc(v.channel || "")}${v.published ? " · " + age(v.published) : ""}</div></div>`).join("") +
+    `</div></section>`).join("");
+  select();
+}
+
+function select() {
+  document.querySelectorAll(".card.sel, .row.cur").forEach(e => e.classList.remove("sel", "cur"));
+  const sec = document.querySelector(`.row[data-r="${r}"]`); if (!sec) return;
+  sec.classList.add("cur");
+  const card = sec.querySelectorAll(".card")[c[r]]; if (!card) return;
+  card.classList.add("sel");
+  const box = document.getElementById("rows");
+  box.scrollTo({top: sec.offsetTop - box.offsetTop - 8, behavior: "smooth"});
+  const strip = sec.querySelector(".strip");
+  strip.scrollTo({left: Math.max(0, card.offsetLeft - strip.offsetLeft - 48 - 318), behavior: "smooth"});
+}
+
+function play(v) {
+  playing = v;
+  const p = document.getElementById("player"), msg = document.getElementById("pmsg");
+  p.style.display = "block"; msg.style.display = "none";
+  const opts = {videoId: v.id, width: "100%", height: "100%",
+    playerVars: {autoplay: 1, rel: 0, playsinline: 1, enablejsapi: 1},
+    events: {onError: e => {
+      msg.innerHTML = `This video can't play here (YouTube error ${e.data}).<br><br>Enter = open it in YouTube · Back = return`;
+      msg.style.display = "flex"; playing = {...v, blocked: true};
+    }, onStateChange: e => { if (e.data === 0) close(); }}};
+  if (!window.YT || !YT.Player) { location.href = "https://www.youtube.com/tv#/watch?v=" + v.id; return; }
+  if (ytPlayer) { ytPlayer.loadVideoById(v.id); } else { ytPlayer = new YT.Player("yt", opts); }
+  if (!v.watched) {
+    v.watched = true;
+    fetch("/api/watched/" + v.id, {method: "POST", headers: {"Content-Type": "application/json"}, body: '{"watched":true}'}).catch(() => {});
+  }
+}
+function close() {
+  if (ytPlayer) { try { ytPlayer.destroy(); } catch (e) {} ytPlayer = null; document.getElementById("player").innerHTML =
+    '<div id="yt"></div><div class="msg" id="pmsg"></div>'; }
+  document.getElementById("player").style.display = "none"; playing = null;
+  render(); window.focus();
+}
+
+document.addEventListener("keydown", e => {
+  if (playing) {
+    if (e.key === "Escape" || e.key === "Backspace" || e.key === "BrowserBack") { close(); e.preventDefault(); }
+    else if (e.key === "Enter" && playing.blocked) location.href = "https://www.youtube.com/tv#/watch?v=" + playing.id;
+    return;
+  }
+  if (!rows.length) return;
+  const n = rows[r].videos.length;
+  if (e.key === "ArrowRight") c[r] = Math.min(n - 1, c[r] + 1);
+  else if (e.key === "ArrowLeft") c[r] = Math.max(0, c[r] - 1);
+  else if (e.key === "ArrowDown") r = Math.min(rows.length - 1, r + 1);
+  else if (e.key === "ArrowUp") r = Math.max(0, r - 1);
+  else if (e.key === "Enter") { play(rows[r].videos[c[r]]); e.preventDefault(); return; }
+  else return;
+  e.preventDefault(); select();
+});
+// The YouTube iframe can take the keyboard focus; pull it back every second so Back always closes the player.
+setInterval(() => { if (playing && document.activeElement && document.activeElement.tagName === "IFRAME") window.focus(); }, 1000);
+// Fresh feed every 10 minutes while browsing (never while a video plays).
+setInterval(() => { if (!playing) load().catch(() => {}); }, 10 * 60 * 1000);
+load().catch(err => { document.getElementById("sub").textContent = "can't reach the YouFresh server: " + err; });
+</script>
+</body>
+</html>
