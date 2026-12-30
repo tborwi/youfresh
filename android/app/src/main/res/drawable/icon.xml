@@ -1,10 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- YouFresh: a leaf-green tile with a play triangle and a small sprout -->
+<!-- YouFresh: neon sunset play tile with an 80s chrome "fresh" wordmark under it (2026-12-30) -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#0E1F1A" android:pathData="M0,0h108v108h-108z" />
-    <path android:fillColor="#14866D" android:pathData="M54,18a36,36 0,1 0,0.001 0z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M46,38L72,54L46,70Z" />
-    <path android:fillColor="#8EE3C8" android:pathData="M74,20c8,0 14,5 14,13c-8,0 -14,-5 -14,-13z" />
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="0" android:endX="0" android:endY="108">
+                <item android:offset="0" android:color="#FF120A2E" />
+                <item android:offset="1" android:color="#FF3A0F4F" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M37,16h34c8.1,0 9,0.9 9,9v20c0,8.1 -0.9,9 -9,9h-34c-8.1,0 -9,-0.9 -9,-9v-20c0,-8.1 0.9,-9 9,-9z" android:strokeColor="#FF34E7FF" android:strokeWidth="2">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="16" android:endX="0" android:endY="54">
+                <item android:offset="0" android:color="#FFFF2E9A" />
+                <item android:offset="1" android:color="#FFFF8A1E" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M48.8,26.6L63.3,35.0L48.8,43.4Z" />
+    <path android:pathData="M28.17 75.08 27.43 79.5H14.97L15.71 75.08ZM14.03 98.9Q13.53 98.9 12.99 98.89Q12.46 98.87 11.96 98.82Q11.47 98.77 11.06 98.69L12.26 94.21Q12.58 94.27 12.9 94.32Q13.21 94.36 13.52 94.36Q14.5 94.36 15.06 93.83Q15.62 93.3 15.8 92.18L18.56 75.5Q18.93 73.2 20 71.63Q21.07 70.05 22.76 69.23Q24.46 68.42 26.71 68.42Q27.58 68.42 28.28 68.49Q28.99 68.55 29.73 68.75L28.24 73.11Q27.88 73.05 27.56 73.02Q27.24 72.99 26.65 72.99Q25.82 72.99 25.38 73.38Q24.93 73.78 24.79 74.59L21.96 91.73Q21.58 94.04 20.54 95.64Q19.49 97.24 17.85 98.07Q16.21 98.9 14.03 98.9ZM27.2 92 30 75.08H35.9L35.37 78.32H35.55Q36.31 76.52 37.45 75.69Q38.58 74.87 39.93 74.87Q40.32 74.87 40.71 74.93Q41.09 74.99 41.44 75.11L40.58 80.28Q40.16 80.12 39.51 80.05Q38.85 79.98 38.39 79.98Q37.49 79.98 36.72 80.38Q35.95 80.78 35.43 81.5Q34.9 82.22 34.74 83.19L33.28 92ZM48.47 92.36Q46.07 92.36 44.32 91.53Q42.56 90.7 41.62 89.14Q40.67 87.58 40.67 85.4Q40.67 83.33 41.37 81.43Q42.08 79.54 43.4 78.07Q44.73 76.59 46.6 75.73Q48.48 74.87 50.83 74.87Q52.75 74.87 54.34 75.48Q55.93 76.09 56.87 77.25Q57.82 78.41 57.82 80.06Q57.82 81.77 56.74 82.8Q55.66 83.83 53.64 84.34Q51.61 84.86 48.79 85.02Q45.97 85.19 42.47 85.19L43.03 81.86Q46.04 81.86 47.88 81.81Q49.72 81.77 50.68 81.62Q51.65 81.48 51.99 81.22Q52.33 80.95 52.33 80.53Q52.33 79.86 51.77 79.5Q51.22 79.13 50.19 79.13Q48.91 79.13 48.16 79.85Q47.42 80.57 47.08 81.63Q46.74 82.69 46.64 83.77Q46.54 84.84 46.54 85.55Q46.54 86.28 46.75 86.85Q46.95 87.43 47.47 87.75Q48 88.08 48.94 88.08Q49.96 88.08 50.72 87.69Q51.48 87.29 51.72 86.55L57.12 86.94Q56.38 89.35 54.11 90.86Q51.84 92.36 48.47 92.36ZM65.87 92.3Q63.51 92.3 61.79 91.61Q60.08 90.93 59.15 89.68Q58.23 88.44 58.2 86.81Q58.2 86.78 58.2 86.76Q58.2 86.75 58.2 86.73L63.83 86.31Q63.95 87.31 64.44 87.75Q64.92 88.19 66.21 88.19Q66.71 88.19 67.26 88.08Q67.81 87.97 68.2 87.7Q68.6 87.43 68.6 86.93Q68.6 86.54 68.24 86.27Q67.89 86.01 67.01 85.85L64.1 85.31Q61.89 84.89 60.75 83.71Q59.61 82.54 59.61 80.87Q59.61 78.83 60.77 77.5Q61.94 76.17 63.86 75.52Q65.78 74.87 68.02 74.87Q71.49 74.87 73.41 76.24Q75.33 77.6 75.38 79.89Q75.38 79.91 75.38 79.92Q75.38 79.94 75.38 79.95L70.02 80.33Q69.96 79.5 69.48 79.21Q68.99 78.92 68.1 78.92Q67.63 78.92 67.07 79.04Q66.51 79.16 66.11 79.45Q65.71 79.74 65.71 80.27Q65.71 80.57 65.96 80.84Q66.21 81.12 66.96 81.25L70.32 81.86Q72.55 82.25 73.71 83.27Q74.88 84.3 74.88 85.93Q74.88 87.5 74.12 88.7Q73.37 89.9 72.08 90.7Q70.79 91.5 69.18 91.9Q67.57 92.3 65.87 92.3ZM83.33 82.49 81.75 92H75.67L79.41 69.45H85.34L83.69 79.41H83.4Q84.01 78.12 84.81 77.1Q85.61 76.08 86.73 75.47Q87.85 74.87 89.4 74.87Q91.2 74.87 92.45 75.68Q93.69 76.5 94.25 77.94Q94.8 79.38 94.5 81.22L92.71 92H86.63L88.2 82.49Q88.41 81.24 87.89 80.52Q87.37 79.8 86.22 79.8Q85.48 79.8 84.87 80.13Q84.26 80.45 83.86 81.05Q83.46 81.65 83.33 82.49Z" android:strokeColor="#FFFF2E9A" android:strokeWidth="1.6" android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="70" android:endX="0" android:endY="92">
+                <item android:offset="0" android:color="#FFFFFFFF" />
+                <item android:offset="0.45" android:color="#FF7FE7FF" />
+                <item android:offset="0.5" android:color="#FF2B1B5E" />
+                <item android:offset="0.62" android:color="#FFFF5FB4" />
+                <item android:offset="1" android:color="#FFFFE38A" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>
