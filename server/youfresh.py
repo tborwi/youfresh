@@ -12,6 +12,7 @@ HTTP (default port 8099):
   /api/channels     list/add/edit/remove channels
   /api/status       takeout imports, watch-history and subscriptions sync status
   /api/later/<videoId>     POST {"later": true|false, title, channel}: TV Watch Later list (long-press)
+  /api/autolater/<channelId>  POST {"auto": true|false, title}: new videos from the channel go to Watch Later
   /api/subscribe/<videoId>  POST: add that video's channel (History long-press on the TV)
   /api/subscriptions  nightly YouTube subscriptions sync state (?sync=1 runs it now)
   /refresh          re-pull all feeds now (?wait=1 to block until done)
@@ -72,6 +73,10 @@ durations = _load(DURS)
 watched = _load(WATCHED)
 SAVED = os.path.join(DATA, "watch_later.json")  # {videoId: {title, channel, at}}, saved from the TV long-press menu
 saved = _load(SAVED)
+AUTO = os.path.join(DATA, "auto_later.json")  # {"channels": {channelId: {title, since}}, "dismissed": {videoId: time}}
+auto = _load(AUTO) or {}
+auto.setdefault("channels", {})
+auto.setdefault("dismissed", {})
 
 
 def fetch_duration(vid):
@@ -124,13 +129,52 @@ def enriched_feed():
                                          "later": v["id"] in saved} for v in c["videos"]]}
                        for c in feed["channels"] if c["channelId"] in live]
     out["channelCount"] = len(live)
+    apply_auto_later(feed)
+    out["autoLater"] = sorted(auto["channels"])
     out["lists"] = account_lists(feed)
     return out
+
+
+def apply_auto_later(feed):
+    """New videos (published after auto-add was turned on) from auto-add channels go into Watch Later once.
+    Removed or watched ones stay out (dismissed / watched)."""
+    if not auto["channels"]:
+        return
+    changed = False
+    with META_LOCK:
+        for c in feed.get("channels", []):
+            a = auto["channels"].get(c["channelId"])
+            if not a:
+                continue
+            for v in c["videos"]:
+                vid = v["id"]
+                if (v.get("published", "") >= a["since"] and vid not in saved and vid not in watched
+                        and vid not in auto["dismissed"]):
+                    saved[vid] = {"title": v.get("title", ""), "channel": c["title"], "at": v["published"], "auto": True}
+                    changed = True
+        if changed:
+            _save(SAVED, saved)
+
+
+def set_auto_later(cid, body):
+    """Long-press 'Auto-add new videos from <channel> to Watch Later' (on) / 'Stop auto-adding' (off)."""
+    if not _re.fullmatch(r"UC[0-9A-Za-z_-]{22}", cid or ""):
+        return 400, {"error": "bad channel id"}
+    on = bool(body.get("auto", True))
+    with META_LOCK:
+        if on:
+            auto["channels"][cid] = {"title": str(body.get("title", ""))[:200],
+                                     "since": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())}
+        else:
+            auto["channels"].pop(cid, None)
+        _save(AUTO, auto)
+    return 200, {"ok": True, "auto": on, "channels": len(auto["channels"])}
 
 
 def account_lists(feed):
     """History and Watch Later rows for each cookies account, as feed-style videos."""
     known = {v["id"]: (c["title"], v) for c in feed.get("channels", []) for v in c["videos"]}
+    cids = {v["id"]: c["channelId"] for c in feed.get("channels", []) for v in c["videos"]}
     accounts = sorted(n for n in lists if os.path.exists(os.path.join(COOKIES, n + ".txt"))
                       or os.path.exists(os.path.join(COOKIES, "youtube-" + n + ".txt")))
     out = []
@@ -142,7 +186,7 @@ def account_lists(feed):
         chan, fv = known.get(vid, (None, {}))
         return {"id": vid, "title": it["title"] or fv.get("title", ""),
                 "channel": it.get("channel") or chan or vchannels.get(vid, ""),
-                "published": fv.get("published", ""),
+                "published": fv.get("published", ""), "channelId": cids.get(vid, ""),
                 "thumb": f"https://i.ytimg.com/vi/{vid}/hq720.jpg",
                 "thumbFallback": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
                 "url": f"https://www.youtube.com/watch?v={vid}",
@@ -225,6 +269,8 @@ def set_later(vid, body):
                           "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
         else:
             saved.pop(vid, None)
+            auto["dismissed"][vid] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())  # don't auto-add it again
+            _save(AUTO, auto)
         _save(SAVED, saved)
     return 200, {"ok": True, "later": on, "count": len(saved)}
 
@@ -862,6 +908,8 @@ class H(BaseHTTPRequestHandler):
                 return self._json(*roster_add(body))
             if p.startswith("/api/subscribe/"):
                 return self._json(*subscribe_video(p.split("/")[3]))
+            if p.startswith("/api/autolater/"):
+                return self._json(*set_auto_later(p.split("/")[3], body))
             if p.startswith("/api/later/"):
                 return self._json(*set_later(p.split("/")[3], body))
             if p.startswith("/api/watched/"):

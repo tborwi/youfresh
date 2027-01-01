@@ -43,6 +43,7 @@ public class MainFragment extends BrowseSupportFragment {
     private final List<ArrayObjectAdapter> videoRows = new ArrayList<>(); // every row of video cards
     private static final long NEW_WINDOW_MS = 48L * 60 * 60 * 1000;
     private ArrayObjectAdapter newRow; // unwatched videos from the last 48 hours
+    private final java.util.Set<String> autoLater = new java.util.HashSet<>(); // channels whose new videos go to Watch Later
     private ArrayObjectAdapter laterRow; // Watch Later (saved here first, then YouTube's)
 
     @Override
@@ -105,6 +106,11 @@ public class MainFragment extends BrowseSupportFragment {
                 JSONObject feed = new JSONObject(Api.get("/feed.json", 20000));
                 JSONArray chans = feed.getJSONArray("channels");
                 JSONArray lists = feed.optJSONArray("lists"); // History / Watch Later (server 1.1+)
+                JSONArray auto = feed.optJSONArray("autoLater");
+                main.post(() -> {
+                    autoLater.clear();
+                    for (int i = 0; auto != null && i < auto.length(); i++) autoLater.add(auto.optString(i));
+                });
                 main.post(() -> render(chans, lists == null ? new JSONArray() : lists));
             } catch (Exception e) {
                 main.post(() -> {
@@ -141,6 +147,7 @@ public class MainFragment extends BrowseSupportFragment {
         v.duration = o.optInt("duration", 0);
         v.watched = o.optBoolean("watched", false);
         v.later = o.optBoolean("later", false);
+        v.channelId = o.optString("channelId");
         return v;
     }
 
@@ -165,6 +172,7 @@ public class MainFragment extends BrowseSupportFragment {
                 JSONObject o = vids.optJSONObject(j);
                 if (o == null) continue;
                 Video v = parse(o, name);
+                v.channelId = c.optString("channelId");
                 items.add(v);
                 if (!v.watched && publishedMs(v.published) >= cutoff) fresh.add(v);
             }
@@ -243,6 +251,12 @@ public class MainFragment extends BrowseSupportFragment {
         });
         opts.add(v.later ? "Remove from Watch Later" : "Watch later");
         acts.add(() -> setLater(v, !v.later));
+        if (v.channelId != null && !v.channelId.isEmpty()) {
+            String who = v.channel == null || v.channel.isEmpty() ? "this channel" : v.channel;
+            boolean on = autoLater.contains(v.channelId);
+            opts.add(on ? "Stop auto-adding " + who + " to Watch Later" : "Auto-add new " + who + " videos to Watch Later");
+            acts.add(() -> setAutoLater(v, !on));
+        }
         if (history) {
             String who = v.channel == null || v.channel.isEmpty() ? "this channel" : v.channel;
             opts.add("Subscribe to " + who);
@@ -277,6 +291,29 @@ public class MainFragment extends BrowseSupportFragment {
             }
             String m = msg;
             main.post(() -> Toast.makeText(app, m, Toast.LENGTH_LONG).show());
+        });
+    }
+
+    /** Every new video from this channel lands in Watch Later automatically (server-side). */
+    private void setAutoLater(Video v, boolean on) {
+        String who = v.channel == null || v.channel.isEmpty() ? "this channel" : v.channel;
+        if (on) autoLater.add(v.channelId); else autoLater.remove(v.channelId);
+        Toast.makeText(requireContext(), on ? "New " + who + " videos will be added to Watch Later"
+                : "Stopped auto-adding " + who, Toast.LENGTH_LONG).show();
+        String cid = v.channelId, b;
+        try {
+            b = new JSONObject().put("auto", on).put("title", v.channel == null ? "" : v.channel).toString();
+        } catch (Exception e) {
+            b = "{\"auto\":" + on + "}";
+        }
+        String body = b;
+        io.execute(() -> {
+            try {
+                Api.post("/api/autolater/" + cid, body);
+            } catch (Exception e) {
+                main.post(() -> Toast.makeText(requireContext().getApplicationContext(),
+                        "Couldn't save: server unreachable", Toast.LENGTH_LONG).show());
+            }
         });
     }
 
