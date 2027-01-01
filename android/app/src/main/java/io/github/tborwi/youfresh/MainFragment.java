@@ -43,6 +43,7 @@ public class MainFragment extends BrowseSupportFragment {
     private final List<ArrayObjectAdapter> videoRows = new ArrayList<>(); // every row of video cards
     private static final long NEW_WINDOW_MS = 48L * 60 * 60 * 1000;
     private ArrayObjectAdapter newRow; // unwatched videos from the last 48 hours
+    private ArrayObjectAdapter laterRow; // Watch Later (saved here first, then YouTube's)
 
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
@@ -139,6 +140,7 @@ public class MainFragment extends BrowseSupportFragment {
         v.channel = channel != null ? channel : o.optString("channel");
         v.duration = o.optInt("duration", 0);
         v.watched = o.optBoolean("watched", false);
+        v.later = o.optBoolean("later", false);
         return v;
     }
 
@@ -147,10 +149,7 @@ public class MainFragment extends BrowseSupportFragment {
         rows.clear();
         rows.add(settingsRow());
         videoRows.clear();
-        VideoCardPresenter.OnLongPress toggle = v -> {
-            setWatched(v, !v.watched);
-            Toast.makeText(requireContext(), v.watched ? "Marked watched" : "Marked unwatched", Toast.LENGTH_SHORT).show();
-        };
+        VideoCardPresenter.OnLongPress toggle = v -> videoMenu(v, false);
         VideoCardPresenter cp = new VideoCardPresenter(toggle);
         long cutoff = System.currentTimeMillis() - NEW_WINDOW_MS;
         List<Video> fresh = new ArrayList<>();
@@ -186,7 +185,8 @@ public class MainFragment extends BrowseSupportFragment {
 
         // History and Watch Later, synced from YouTube by the server
         // History long-press: subscribe to the video's channel (or mark watched/unwatched)
-        VideoCardPresenter historyCards = new VideoCardPresenter(v -> historyMenu(v, toggle), true, false);
+        VideoCardPresenter historyCards = new VideoCardPresenter(v -> videoMenu(v, true), true, false);
+        laterRow = null;
         VideoCardPresenter laterCards = new VideoCardPresenter(toggle, true);
         for (int i = 0; i < lists.length(); i++) {
             JSONObject l = lists.optJSONObject(i);
@@ -199,6 +199,7 @@ public class MainFragment extends BrowseSupportFragment {
                 if (o != null) items.add(parse(o, null));
             }
             videoRows.add(items);
+            if (!history && laterRow == null) laterRow = items;
             String title = l.optString("title", history ? "History" : "Watch Later");
             String note = history ? "most recent first" : vids.length() + " videos";
             String synced = VideoCardPresenter.age(l.optString("updated"));
@@ -225,15 +226,25 @@ public class MainFragment extends BrowseSupportFragment {
         }
     }
 
-    private void historyMenu(Video v, VideoCardPresenter.OnLongPress toggle) {
-        String who = v.channel == null || v.channel.isEmpty() ? "this channel" : v.channel;
-        String[] opts = {"Subscribe to " + who, v.watched ? "Mark unwatched" : "Mark watched"};
+    /** Long-press on any card: watched toggle, Watch Later, and (History) subscribe. */
+    private void videoMenu(Video v, boolean history) {
+        List<String> opts = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        opts.add(v.watched ? "Mark unwatched" : "Mark watched");
+        acts.add(() -> {
+            setWatched(v, !v.watched);
+            Toast.makeText(requireContext(), v.watched ? "Marked watched" : "Marked unwatched", Toast.LENGTH_SHORT).show();
+        });
+        opts.add(v.later ? "Remove from Watch Later" : "Watch later");
+        acts.add(() -> setLater(v, !v.later));
+        if (history) {
+            String who = v.channel == null || v.channel.isEmpty() ? "this channel" : v.channel;
+            opts.add("Subscribe to " + who);
+            acts.add(() -> subscribe(v));
+        }
         new android.app.AlertDialog.Builder(requireContext(), android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(v.title)
-                .setItems(opts, (d, which) -> {
-                    if (which == 0) subscribe(v);
-                    else toggle.onLongPress(v);
-                })
+                .setItems(opts.toArray(new String[0]), (d, which) -> acts.get(which).run())
                 .setNegativeButton("Cancel", null)
                 .show();
     }
@@ -263,6 +274,55 @@ public class MainFragment extends BrowseSupportFragment {
         });
     }
 
+    /** Every card of this video, in every row. */
+    private List<Video> copies(String id) {
+        List<Video> out = new ArrayList<>();
+        for (ArrayObjectAdapter a : videoRows)
+            for (int i = 0; i < a.size(); i++)
+                if (a.get(i) instanceof Video && ((Video) a.get(i)).id.equals(id)) out.add((Video) a.get(i));
+        return out;
+    }
+
+    private static void removeFrom(ArrayObjectAdapter a, String id) {
+        if (a == null) return;
+        for (int j = a.size() - 1; j >= 0; j--)
+            if (a.get(j) instanceof Video && ((Video) a.get(j)).id.equals(id)) a.removeItems(j, 1);
+    }
+
+    /** Save to / remove from Watch Later (the row under History), then tell the server. */
+    private void setLater(Video v, boolean on) {
+        for (Video c : copies(v.id)) c.later = on;
+        v.later = on;
+        boolean reload = false;
+        if (on) {
+            if (laterRow == null) reload = true; // no Watch Later row yet: rebuild once the server has it
+            else {
+                removeFrom(laterRow, v.id);
+                laterRow.add(0, v);
+            }
+        } else removeFrom(laterRow, v.id);
+        Toast.makeText(requireContext(), on ? "Added to Watch Later" : "Removed from Watch Later", Toast.LENGTH_SHORT).show();
+        String id = v.id;
+        String body;
+        try {
+            body = new JSONObject().put("later", on).put("title", v.title == null ? "" : v.title)
+                    .put("channel", v.channel == null ? "" : v.channel).toString();
+        } catch (Exception e) {
+            body = "{\"later\":" + on + "}";
+        }
+        String b = body;
+        boolean r = reload;
+        io.execute(() -> {
+            try {
+                Api.post("/api/later/" + id, b);
+                if (r) main.post(() -> { if (isAdded()) load(); });
+            } catch (Exception e) {
+                main.post(() -> Toast.makeText(requireContext().getApplicationContext(),
+                        "Couldn't save Watch Later: server unreachable", Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
     /** Update the card right away, then tell the server so other TVs see it too. */
     private void setWatched(Video v, boolean on) {
         // the same video can be in several rows (its channel, Newest, History, Watch Later)
@@ -280,6 +340,11 @@ public class MainFragment extends BrowseSupportFragment {
             for (int j = newRow.size() - 1; j >= 0; j--) { // watched videos leave Newest Videos
                 if (((Video) newRow.get(j)).id.equals(v.id)) newRow.removeItems(j, 1);
             }
+        }
+        if (on && v.later) { // the server drops watched videos from the saved Watch Later list
+            for (Video c : copies(v.id)) c.later = false;
+            v.later = false;
+            removeFrom(laterRow, v.id);
         }
         String id = v.id;
         io.execute(() -> {

@@ -11,6 +11,7 @@ HTTP (default port 8099):
   /feed.json        channels sorted by latest upload, newest videos first (used by the TV app)
   /api/channels     list/add/edit/remove channels
   /api/status       takeout imports, watch-history and subscriptions sync status
+  /api/later/<videoId>     POST {"later": true|false, title, channel}: TV Watch Later list (long-press)
   /api/subscribe/<videoId>  POST: add that video's channel (History long-press on the TV)
   /api/subscriptions  nightly YouTube subscriptions sync state (?sync=1 runs it now)
   /refresh          re-pull all feeds now (?wait=1 to block until done)
@@ -69,6 +70,8 @@ def _save(path, obj):
 
 durations = _load(DURS)
 watched = _load(WATCHED)
+SAVED = os.path.join(DATA, "watch_later.json")  # {videoId: {title, channel, at}}, saved from the TV long-press menu
+saved = _load(SAVED)
 
 
 def fetch_duration(vid):
@@ -117,7 +120,8 @@ def enriched_feed():
     # until the next refresh finished (or longer, when a refresh was already running).
     live = {c["channelId"] for c in load_roster()}
     out["channels"] = [{**c, "videos": [{**v, "duration": durations.get(v["id"], 0),
-                                         "watched": v["id"] in watched} for v in c["videos"]]}
+                                         "watched": v["id"] in watched,
+                                         "later": v["id"] in saved} for v in c["videos"]]}
                        for c in feed["channels"] if c["channelId"] in live]
     out["channelCount"] = len(live)
     out["lists"] = account_lists(feed)
@@ -130,23 +134,33 @@ def account_lists(feed):
     accounts = sorted(n for n in lists if os.path.exists(os.path.join(COOKIES, n + ".txt"))
                       or os.path.exists(os.path.join(COOKIES, "youtube-" + n + ".txt")))
     out = []
-    for name in accounts:
+    local = [{"id": k, "title": v.get("title", ""), "channel": v.get("channel", "")}
+             for k, v in sorted(saved.items(), key=lambda kv: kv[1].get("at", ""), reverse=True)]
+
+    def card(it):
+        vid = it["id"]
+        chan, fv = known.get(vid, (None, {}))
+        return {"id": vid, "title": it["title"] or fv.get("title", ""),
+                "channel": it.get("channel") or chan or vchannels.get(vid, ""),
+                "published": fv.get("published", ""),
+                "thumb": f"https://i.ytimg.com/vi/{vid}/hq720.jpg",
+                "thumbFallback": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+                "url": f"https://www.youtube.com/watch?v={vid}",
+                "duration": durations.get(vid, 0), "watched": vid in watched, "later": vid in saved}
+
+    if not accounts and local:
+        out.append({"key": "watchLater", "account": "", "title": "Watch Later", "updated": None,
+                    "videos": [card(it) for it in local]})
+    for i, name in enumerate(accounts):
         suffix = f"  ·  {name}" if len(accounts) > 1 else ""
         for key, title in (("history", "History"), ("watchLater", "Watch Later")):
-            items = lists[name].get(key)
+            items = lists[name].get(key) or []
+            if key == "watchLater" and i == 0:  # saved on the TV first, then YouTube's own list
+                ids = {it["id"] for it in local}
+                items = local + [it for it in items if it["id"] not in ids]
             if not items:
                 continue
-            vids = []
-            for it in items:
-                vid = it["id"]
-                chan, fv = known.get(vid, (None, {}))
-                vids.append({"id": vid, "title": it["title"] or fv.get("title", ""),
-                             "channel": it.get("channel") or chan or vchannels.get(vid, ""),
-                             "published": fv.get("published", ""),
-                             "thumb": f"https://i.ytimg.com/vi/{vid}/hq720.jpg",
-                             "thumbFallback": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
-                             "url": f"https://www.youtube.com/watch?v={vid}",
-                             "duration": durations.get(vid, 0), "watched": vid in watched})
+            vids = [card(it) for it in items]
             out.append({"key": key, "account": name, "title": title + suffix,
                         "updated": lists[name].get(key + "At"), "videos": vids})
     return out
@@ -193,7 +207,24 @@ def set_watched(vid, on):
             overrides[vid] = "unwatched"  # don't let the YouTube history sync re-mark it
         _save(WATCHED, watched)
         _save(OVERRIDES, overrides)
+        if on and saved.pop(vid, None) is not None:  # watched videos leave the TV's Watch Later list
+            _save(SAVED, saved)
     return 200, {"ok": True, "watched": on}
+
+
+def set_later(vid, body):
+    """Watch Later saved from the TV long-press menu (kept here, not on YouTube)."""
+    if not _re.fullmatch(r"[0-9A-Za-z_-]{11}", vid or ""):
+        return 400, {"error": "bad video id"}
+    on = bool(body.get("later", True))
+    with META_LOCK:
+        if on:
+            saved[vid] = {"title": str(body.get("title", ""))[:300], "channel": str(body.get("channel", ""))[:200],
+                          "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        else:
+            saved.pop(vid, None)
+        _save(SAVED, saved)
+    return 200, {"ok": True, "later": on, "count": len(saved)}
 
 
 # --- YouTube watch history sync ---------------------------------------------------------
@@ -827,6 +858,8 @@ class H(BaseHTTPRequestHandler):
                 return self._json(*roster_add(body))
             if p.startswith("/api/subscribe/"):
                 return self._json(*subscribe_video(p.split("/")[3]))
+            if p.startswith("/api/later/"):
+                return self._json(*set_later(p.split("/")[3], body))
             if p.startswith("/api/watched/"):
                 return self._json(*set_watched(p.split("/")[3], bool(body.get("watched", True))))
             if p.startswith("/api/channels/") and p.endswith("/delete"):
