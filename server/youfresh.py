@@ -150,7 +150,7 @@ def account_lists(feed):
 
     if not accounts and local:
         out.append({"key": "watchLater", "account": "", "title": "Watch Later", "updated": None,
-                    "videos": [card(it) for it in local]})
+                    "videos": [card(it) for it in local if it["id"] not in watched]})
     for i, name in enumerate(accounts):
         suffix = f"  ·  {name}" if len(accounts) > 1 else ""
         for key, title in (("history", "History"), ("watchLater", "Watch Later")):
@@ -160,6 +160,8 @@ def account_lists(feed):
                 items = local + [it for it in items if it["id"] not in ids]
             if not items:
                 continue
+            if key == "watchLater":  # watched (YouTube history or this app) = done: leaves the row
+                items = [it for it in items if it["id"] not in watched][:LIST_ROW_SIZE]
             vids = [card(it) for it in items]
             out.append({"key": key, "account": name, "title": title + suffix,
                         "updated": lists[name].get(key + "At"), "videos": vids})
@@ -236,6 +238,8 @@ HISTORY_HOURS = float(os.environ.get("HISTORY_HOURS", "2"))
 HISTORY_DEPTH = int(os.environ.get("HISTORY_DEPTH", "300"))
 # Videos shown in the History and Watch Later rows
 LIST_ROW_SIZE = int(os.environ.get("LIST_ROW_SIZE", "60"))
+# Watch Later entries kept from YouTube; the row hides watched ones (History sync) and shows LIST_ROW_SIZE
+WL_DEPTH = int(os.environ.get("WL_DEPTH", "1000"))
 # Local hour (TZ) of the nightly YouTube subscriptions sync; -1 turns it off
 SUBS_SYNC_HOUR = int(os.environ.get("SUBS_SYNC_HOUR", "3"))
 LISTS = os.path.join(DATA, "lists.json")          # {account: {history: [...], watchLater: [...]}}
@@ -281,7 +285,7 @@ def ytdlp_flat(cookie_path, url, end=None, timeout=240):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def list_items(entries):
+def list_items(entries, limit=None):
     """Trim yt-dlp playlist entries to what a History / Watch Later card needs (long-form only)."""
     out = []
     for e in entries:
@@ -291,7 +295,7 @@ def list_items(entries):
             durations.setdefault(e["id"], int(e["duration"]))
         out.append({"id": e["id"], "title": e.get("title") or "",
                     "channel": e.get("channel") or e.get("uploader") or ""})
-        if len(out) >= LIST_ROW_SIZE:
+        if len(out) >= (limit or LIST_ROW_SIZE):
             break
     return out
 
@@ -307,11 +311,11 @@ def sync_history_account(path):
         ids = [e["id"] for e in entries]
         now = _now()
         acct = {**lists.get(name, {}), "history": list_items(entries), "historyAt": now}
-        wl, wl_err = ytdlp_flat(path, "https://www.youtube.com/playlist?list=WL", LIST_ROW_SIZE * 2)
+        wl, wl_err = ytdlp_flat(path, "https://www.youtube.com/playlist?list=WL", WL_DEPTH)
         if wl_err:
             log.warning("watch later sync %s failed: %s", name, wl_err)  # keep the previous row
         else:
-            acct["watchLater"] = list_items(wl)
+            acct["watchLater"] = list_items(wl, WL_DEPTH)
             acct["watchLaterAt"] = now
         with META_LOCK:
             lists[name] = acct
