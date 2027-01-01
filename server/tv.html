@@ -67,8 +67,10 @@ async function load() {
   }
   fresh.sort((a, b) => (b.published || "").localeCompare(a.published || ""));
   rows = [];
+  const lists = (feed.lists || []).filter(l => (l.videos || []).length);
+  for (const l of lists) if (l.key === "watchLater") rows.push({title: l.title, videos: l.videos});
   if (fresh.length) rows.push({title: `Newest Videos  ·  last 48 hours  ·  ${fresh.length} unwatched`, videos: fresh});
-  for (const l of feed.lists || []) if ((l.videos || []).length) rows.push({title: l.title, videos: l.videos});
+  for (const l of lists) if (l.key !== "watchLater") rows.push({title: l.title, videos: l.videos});
   rows.push(...chanRows);
   document.getElementById("sub").textContent =
     `${feed.channelCount || 0} channels · updated ${age(feed.updated)}`;

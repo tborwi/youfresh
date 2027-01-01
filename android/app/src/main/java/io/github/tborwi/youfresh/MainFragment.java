@@ -29,7 +29,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Settings row on top, then Newest Videos (unwatched, last 48 hours), History and Watch Later,
+ * Settings row on top, then Watch Later, Newest Videos (unwatched, last 48 hours), History,
  * then an "All Subscriptions" header with one row per channel, newest video on the left, rows
  * ordered by latest upload.
  */
@@ -175,12 +175,14 @@ public class MainFragment extends BrowseSupportFragment {
 
         // Newest Videos: the same Video objects as the channel rows, so marking one updates both
         newRow = null;
+        ListRow newListRow = null;
+        List<ListRow> laterRows = new ArrayList<>(), historyRows = new ArrayList<>();
         if (!fresh.isEmpty()) {
             fresh.sort((a, b) -> b.published.compareTo(a.published));
             newRow = new ArrayObjectAdapter(new VideoCardPresenter(toggle, true));
             newRow.addAll(0, fresh);
             videoRows.add(newRow);
-            rows.add(new ListRow(new HeaderItem(-2, "Newest Videos  ·  last 48 hours  ·  " + fresh.size() + " unwatched"), newRow));
+            newListRow = new ListRow(new HeaderItem(-2, "Newest Videos  ·  last 48 hours  ·  " + fresh.size() + " unwatched"), newRow);
         }
 
         // History and Watch Later, synced from YouTube by the server
@@ -203,9 +205,13 @@ public class MainFragment extends BrowseSupportFragment {
             String title = l.optString("title", history ? "History" : "Watch Later");
             String note = history ? "most recent first" : vids.length() + " videos";
             String synced = VideoCardPresenter.age(l.optString("updated"));
-            rows.add(new ListRow(new HeaderItem(-3 - i, title + "  ·  " + note
+            (history ? historyRows : laterRows).add(new ListRow(new HeaderItem(-3 - i, title + "  ·  " + note
                     + (synced.isEmpty() ? "" : "  ·  synced " + synced)), items));
         }
+        // order: Watch Later, Newest Videos, History
+        for (ListRow lr : laterRows) rows.add(lr);
+        if (newListRow != null) rows.add(newListRow);
+        for (ListRow lr : historyRows) rows.add(lr);
 
         if (!channelRows.isEmpty()) {
             rows.add(new SectionHeaderRow("All Subscriptions"));
@@ -217,7 +223,7 @@ public class MainFragment extends BrowseSupportFragment {
                     + " in a web browser to add them, or drop your Google Takeout zip in the server's takeout folder.",
                     Toast.LENGTH_LONG).show();
         }
-        // land on the first video row (Newest Videos, usually), Settings just above
+        // land on the first video row (Watch Later, usually), Settings just above
         for (int i = 1; i < rows.size(); i++) {
             if (rows.get(i) instanceof ListRow) {
                 setSelectedPosition(i, false);
